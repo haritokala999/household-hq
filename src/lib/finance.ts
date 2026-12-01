@@ -514,26 +514,53 @@ export async function saveTransaction(
 }
 
 export async function deleteTransaction(database: Firestore, householdId: string, id: string) {
-  const reference = doc(database, ...path(householdId, "transactions"), id);
+  await deleteTransactions(database, householdId, [id]);
+}
+
+export async function deleteTransactions(database: Firestore, householdId: string, ids: string[]) {
+  const uniqueIds = [...new Set(ids)];
+  if (!uniqueIds.length) return;
+
   await runTransaction(database, async (databaseTransaction) => {
-    const snapshot = await databaseTransaction.get(reference);
-    if (!snapshot.exists()) return;
-    const transaction = snapshot.data() as FinancialTransaction;
-    const accountIds = transaction.type === "transfer" && transaction.ledgerApplied
-      ? [transaction.sourceAccountId, transaction.accountId].filter((accountId): accountId is string => Boolean(accountId))
-      : [];
+    const transactionReferences = uniqueIds.map((id) => doc(database, ...path(householdId, "transactions"), id));
+    const transactionSnapshots = await Promise.all(transactionReferences.map((reference) => databaseTransaction.get(reference)));
+    const existingTransactions = transactionSnapshots.filter((snapshot) => snapshot.exists());
+    const accountDeltas = new Map<string, number>();
+
+    for (const snapshot of existingTransactions) {
+      const transaction = snapshot.data() as FinancialTransaction;
+      if (transaction.type !== "transfer" || !transaction.ledgerApplied) continue;
+      const sourceAccountId = transaction.sourceAccountId;
+      const destinationAccountId = transaction.accountId;
+      if (!sourceAccountId || !destinationAccountId) {
+        throw new Error("A transfer is missing its linked accounts and cannot be deleted safely.");
+      }
+      accountDeltas.set(sourceAccountId, (accountDeltas.get(sourceAccountId) ?? 0) + transaction.amountMinor);
+      accountDeltas.set(destinationAccountId, (accountDeltas.get(destinationAccountId) ?? 0) - transaction.amountMinor);
+    }
+
+    const accountIds = [...accountDeltas.keys()];
     const accountReferences = accountIds.map((accountId) => doc(database, ...path(householdId, "accounts"), accountId));
-    const accountSnapshots = await Promise.all(accountReferences.map((accountReference) => databaseTransaction.get(accountReference)));
-    accountSnapshots.forEach((accountSnapshot, index) => {
-      if (!accountSnapshot.exists()) throw new Error("A transfer account no longer exists; the transfer cannot be deleted safely.");
+    const accountSnapshots = await Promise.all(accountReferences.map((reference) => databaseTransaction.get(reference)));
+    const balancesToUpdate = accountSnapshots.map((snapshot, index) => {
+      if (!snapshot.exists()) throw new Error("A transfer account no longer exists; the transfer cannot be deleted safely.");
+      const account = snapshot.data() as FinancialAccount;
       const accountId = accountIds[index];
-      const account = accountSnapshot.data() as FinancialAccount;
-      const delta = accountId === transaction.sourceAccountId ? transaction.amountMinor : -transaction.amountMinor;
+      const delta = accountId ? accountDeltas.get(accountId) : undefined;
+      if (delta === undefined) throw new Error("A transfer account balance could not be calculated safely.");
       const balanceMinor = account.balanceMinor + delta;
-      if (!Number.isSafeInteger(balanceMinor) || balanceMinor < 0) throw new Error("The transfer cannot be reversed because it would make an account balance negative.");
-      databaseTransaction.update(accountReferences[index], { balanceMinor, updatedAt: serverTimestamp() });
+      if (!Number.isSafeInteger(balanceMinor) || balanceMinor < 0) {
+        throw new Error("The transfer cannot be reversed because it would make an account balance negative.");
+      }
+      return { reference: accountReferences[index], balanceMinor };
     });
-    databaseTransaction.delete(reference);
+
+    for (const { reference, balanceMinor } of balancesToUpdate) {
+      databaseTransaction.update(reference, { balanceMinor, updatedAt: serverTimestamp() });
+    }
+    for (const snapshot of existingTransactions) {
+      databaseTransaction.delete(snapshot.ref);
+    }
   });
 }
 

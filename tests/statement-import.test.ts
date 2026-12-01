@@ -72,22 +72,25 @@ test("statement imports suggest requested merchant categories and include signed
     "2025-02-02,AMC Theatres,22.00,Purchase",
     "2025-02-03,Internations food Bazar,34.00,Purchase",
     "2025-02-04,Mayuri International,45.00,Purchase",
-    "2025-02-05,QFC,28.00,Purchase",
-    "2025-02-06,Neighborhood Gym,50.00,Purchase",
-    "2025-02-07,Costco Gas,40.00,Purchase",
-    "2025-02-08,Returned groceries,-12.00,Purchase",
-    "2025-02-09,CC pymt,300.00,Payment",
+    "2025-02-05,Mayuri International Foods,48.00,Purchase",
+    "2025-02-06,Walmart Supercenter,55.00,Purchase",
+    "2025-02-07,walmart3434i3hu4kj,15.00,Purchase",
+    "2025-02-08,QFC,28.00,Purchase",
+    "2025-02-09,Neighborhood Gym,50.00,Purchase",
+    "2025-02-10,Costco Gas,40.00,Purchase",
+    "2025-02-11,Returned groceries,-12.00,Purchase",
+    "2025-02-12,CC pymt,300.00,Payment",
   ].join("\n");
   const rows = parseCsvStatement(csv, "USD").rows;
   assert.deepEqual(rows.map(({ category }) => category), [
-    "Entertainment", "Entertainment", "Groceries", "Groceries", "Groceries",
-    "Health and fitness", "Transportation", "MISC", "MISC",
+    "Entertainment", "Entertainment", "Groceries", "Groceries", "Groceries", "Groceries",
+    "Groceries", "Groceries", "Health and fitness", "Transportation", "MISC", "MISC",
   ]);
-  assert.equal(rows[7].type, "refund");
-  assert.equal(rows[7].included, true);
-  assert.equal(rows[7].amountMinor, 1200);
-  assert.equal(rows[8].type, "payment");
-  assert.equal(rows[8].included, false);
+  assert.equal(rows[10].type, "refund");
+  assert.equal(rows[10].included, true);
+  assert.equal(rows[10].amountMinor, 1200);
+  assert.equal(rows[11].type, "payment");
+  assert.equal(rows[11].included, false);
 });
 
 test("identical purchases on distinct rows remain independently importable", () => {

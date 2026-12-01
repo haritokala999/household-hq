@@ -37,6 +37,11 @@ test("merchant category suggestions cover the receipt and statement rules", () =
   assert.equal(suggestedCategory("AMC Theatres"), "Entertainment");
   assert.equal(suggestedCategory("SEATTLE CITY LIGHT"), "Housing & utilities");
   assert.equal(suggestedCategory("Costco Gas"), "Transportation");
+  assert.equal(suggestedCategory("ORCA Card reload"), "Transportation");
+  assert.equal(suggestedCategory("orca123xyz"), "Transportation");
   assert.equal(suggestedCategory("QFC"), "Groceries");
+  assert.equal(suggestedCategory("Walmart Supercenter"), "Groceries");
+  assert.equal(suggestedCategory("walmart3434i3hu4kj"), "Groceries");
+  assert.equal(suggestedCategory("Mayuri International Foods"), "Groceries");
   assert.equal(suggestedCategory("Neighborhood merchant"), "MISC");
 });

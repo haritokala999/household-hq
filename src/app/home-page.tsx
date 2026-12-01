@@ -32,6 +32,7 @@ import {
   deleteAccount,
   deleteRecurringPayment,
   deleteTransaction,
+  deleteTransactions,
   calculateFinanceSummary,
   formatMoney,
   goalProgressPercent,
@@ -693,7 +694,7 @@ export default function Home() {
                   undefined,
                   true,
                 )} onMarkPaymentPaid={(id, dueDate) => runAction(() => markRecurringPaymentPaid(db, householdId!, uid!, id, dueDate), "Bill marked paid and added to transactions.", undefined, undefined, true)} onUnmarkPaymentPaid={(id, dueDate) => runAction(() => undoRecurringPaymentPaid(db, householdId!, id, dueDate), "Bill marked unpaid and its expense transaction removed.", undefined, undefined, true)} onDeletePayment={(id) => runAction(() => deleteRecurringPayment(db, householdId!, id), "Payment removed.", undefined, undefined, true)} />}
-                {section === "Transactions" && <TransactionsSection finance={finance} currency={currency} chartMonth={month || todayMonth} householdId={householdId!} uid={uid ?? ""} memberNames={memberNames} filter={transactionFilter} setFilter={setTransactionFilter} typeFilter={transactionTypeFilter} setTypeFilter={setTransactionTypeFilter} onSave={(input, existing) => runAction(() => saveTransaction(db, householdId!, uid!, input, existing), "Transaction saved.", undefined, existing ? undefined : input.type === "credit" ? "income" : input.type === "transfer" ? "transfer" : undefined, true)} onDelete={(id) => runAction(() => deleteTransaction(db, householdId!, id), "Transaction deleted.", undefined, undefined, true)} onRequestDelete={requestDelete} onImportComplete={refresh} editing={editingTransaction} setEditing={setEditingTransaction} />}
+                {section === "Transactions" && <TransactionsSection key={householdId} finance={finance} currency={currency} chartMonth={month || todayMonth} householdId={householdId!} uid={uid ?? ""} memberNames={memberNames} filter={transactionFilter} setFilter={setTransactionFilter} typeFilter={transactionTypeFilter} setTypeFilter={setTransactionTypeFilter} onSave={(input, existing) => runAction(() => saveTransaction(db, householdId!, uid!, input, existing), "Transaction saved.", undefined, existing ? undefined : input.type === "credit" ? "income" : input.type === "transfer" ? "transfer" : undefined, true)} onDelete={(id) => runAction(() => deleteTransaction(db, householdId!, id), "Transaction deleted.", undefined, undefined, true)} onDeleteMany={(ids) => runAction(() => deleteTransactions(db, householdId!, ids), `${ids.length} transactions deleted.`, undefined, undefined, true)} onRequestDelete={requestDelete} onImportComplete={refresh} editing={editingTransaction} setEditing={setEditingTransaction} />}
                 {section === "Budgets & Goals" && <div className="grid items-start gap-6 xl:grid-cols-2">
                   <BudgetsSection finance={finance} currency={currency} month={month} setMonth={setMonth} onSave={(input, existing) => runAction(() => saveBudget(db, householdId!, uid!, input, existing), "Budget saved.", undefined, existing ? undefined : "budget", true)} onCopyPrevious={(sourceMonth, targetMonth) => runAction(() => copyPreviousMonthBudgets(db, householdId!, uid!, sourceMonth, targetMonth, finance.budgets), "Previous month’s budgets copied into the selected month.", undefined, undefined, true)} onDelete={(id) => runAction(() => deleteRecord(db, householdId!, "budgets", id), "Budget deleted.", undefined, undefined, true)} onRequestDelete={requestDelete} editing={editingBudget} setEditing={setEditingBudget} />
                   <GoalsSection finance={finance} currency={currency} uid={uid ?? ""} memberNames={memberNames} onSave={(input, existing) => runAction(() => saveGoal(db, householdId!, uid!, input, existing), "Goal saved.", undefined, !existing && input.currentMinor >= input.targetMinor ? "goal" : undefined, true)} onAddProgress={(goalId, amountMinor, onSuccess) => {
@@ -1493,7 +1494,7 @@ function TransactionFilterField({ label, children }: { label: string; children: 
   </label>;
 }
 
-function TransactionsSection({ finance, currency, chartMonth, householdId, uid, memberNames, filter, setFilter, typeFilter, setTypeFilter, onSave, onDelete, onRequestDelete, onImportComplete, editing, setEditing }: {
+function TransactionsSection({ finance, currency, chartMonth, householdId, uid, memberNames, filter, setFilter, typeFilter, setTypeFilter, onSave, onDelete, onDeleteMany, onRequestDelete, onImportComplete, editing, setEditing }: {
   finance: HouseholdFinanceData;
   currency: HouseholdCurrency;
   chartMonth: string;
@@ -1506,6 +1507,7 @@ function TransactionsSection({ finance, currency, chartMonth, householdId, uid, 
   setTypeFilter: (value: string) => void;
   onSave: (input: Pick<FinancialTransaction, "type" | "purpose" | "transferDestination" | "category" | "description" | "amountMinor" | "date" | "accountId" | "sourceAccountId" | "ownerUid">, existing?: FinancialTransaction) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onDeleteMany: (ids: string[]) => Promise<void>;
   onRequestDelete: (request: DeleteRequest) => void;
   onImportComplete: () => Promise<void>;
   editing?: FinancialTransaction;
@@ -1517,6 +1519,7 @@ function TransactionsSection({ finance, currency, chartMonth, householdId, uid, 
   const [receiptWarnings, setReceiptWarnings] = useState<string[]>([]);
   const [showEditor, setShowEditor] = useState(Boolean(editing));
   const [transactionPage, setTransactionPage] = useState(1);
+  const [selectedTransactionIds, setSelectedTransactionIds] = useState<string[]>([]);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -1618,6 +1621,18 @@ function TransactionsSection({ finance, currency, chartMonth, householdId, uid, 
   const transactionPageCount = Math.max(1, Math.ceil(rows.length / TRANSACTION_PAGE_SIZE));
   const safeTransactionPage = Math.min(transactionPage, transactionPageCount);
   const visibleTransactions = rows.slice((safeTransactionPage - 1) * TRANSACTION_PAGE_SIZE, safeTransactionPage * TRANSACTION_PAGE_SIZE);
+  const allVisibleTransactionsSelected = visibleTransactions.length > 0 && visibleTransactions.every((item) => selectedTransactionIds.includes(item.id));
+  function toggleTransactionSelection(id: string) {
+    setSelectedTransactionIds((selected) => selected.includes(id)
+      ? selected.filter((selectedId) => selectedId !== id)
+      : [...selected, id]);
+  }
+  function toggleVisibleTransactionSelection() {
+    const visibleIds = visibleTransactions.map((item) => item.id);
+    setSelectedTransactionIds((selected) => allVisibleTransactionsSelected
+      ? selected.filter((id) => !visibleIds.includes(id))
+      : [...new Set([...selected, ...visibleIds])]);
+  }
   function cancelTransferDialog() {
     setShowTransferDialog(false);
     setType(editing?.type ?? "debit");
@@ -1762,7 +1777,7 @@ function TransactionsSection({ finance, currency, chartMonth, householdId, uid, 
             <CashFlowLineChart transactions={finance.transactions} anchorMonth={chartMonth} currency={currency} chartType="bar" />
           </div>
           <div className="mt-4 flex w-full items-center gap-2">
-            <label className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 transition focus-within:border-teal-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-teal-100"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4 shrink-0 text-slate-400"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg><input type="search" aria-label="Search transactions" value={filter} onChange={(event) => { setFilter(event.target.value); setTransactionPage(1); }} placeholder="Search description, amount, member…" className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:ring-0" /></label>
+            <label className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 transition focus-within:border-teal-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-teal-100"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4 shrink-0 text-slate-400"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg><input type="search" aria-label="Search transactions" value={filter} onChange={(event) => { setSelectedTransactionIds([]); setFilter(event.target.value); setTransactionPage(1); }} placeholder="Search description, amount, member…" className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:ring-0" /></label>
             <button type="button" aria-expanded={showFilters} aria-controls="transaction-filter-panel" onClick={() => setShowFilters((visible) => !visible)} className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${showFilters || activeFilterCount ? "border-teal-300 bg-teal-50 text-teal-800" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"}`}>
               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4"><path d="M3 5h14M5.5 10h9M8 15h4" /><circle cx="6" cy="5" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="10" r="1.4" fill="currentColor" stroke="none" /><circle cx="10" cy="15" r="1.4" fill="currentColor" stroke="none" /></svg>
               Filter{activeFilterCount > 0 && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-teal-700 px-1 text-[11px] font-bold text-white">{activeFilterCount}</span>}
@@ -1770,18 +1785,44 @@ function TransactionsSection({ finance, currency, chartMonth, householdId, uid, 
           </div>
           {showFilters && <div id="transaction-filter-panel" className="motion-panel-in mt-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <TransactionFilterField label="Type"><select aria-label="Filter transaction type" value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setTransactionPage(1); }} className="w-full cursor-pointer appearance-none border-0 bg-transparent p-0 pr-5 text-sm font-medium text-slate-800 outline-none focus:ring-0"><option value="all">All types</option>{sortOptionsAlphabetically([{ value: "credit", label: "Income & refunds" }, { value: "debit", label: "Expenses" }, { value: "transfer", label: "Transfers" }], (option) => option.label).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></TransactionFilterField>
-              <TransactionFilterField label="Category"><select aria-label="Filter transaction category" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setTransactionPage(1); }} className="w-full cursor-pointer appearance-none border-0 bg-transparent p-0 pr-5 text-sm font-medium text-slate-800 outline-none focus:ring-0"><option value="all">All categories</option>{transactionCategories.map((item) => <option key={item} value={item}>{categoryOptionLabel(item)}</option>)}</select></TransactionFilterField>
-              <TransactionFilterField label="From"><input aria-label="Filter transactions from date" type="date" value={dateFrom} max={dateTo || undefined} onChange={(event) => { setDateFrom(event.target.value); setTransactionPage(1); }} className="w-full min-w-0 border-0 bg-transparent p-0 text-sm font-medium text-slate-800 outline-none focus:ring-0" /></TransactionFilterField>
-              <TransactionFilterField label="To"><input aria-label="Filter transactions through date" type="date" value={dateTo} min={dateFrom || undefined} onChange={(event) => { setDateTo(event.target.value); setTransactionPage(1); }} className="w-full min-w-0 border-0 bg-transparent p-0 text-sm font-medium text-slate-800 outline-none focus:ring-0" /></TransactionFilterField>
+              <TransactionFilterField label="Type"><select aria-label="Filter transaction type" value={typeFilter} onChange={(event) => { setSelectedTransactionIds([]); setTypeFilter(event.target.value); setTransactionPage(1); }} className="w-full cursor-pointer appearance-none border-0 bg-transparent p-0 pr-5 text-sm font-medium text-slate-800 outline-none focus:ring-0"><option value="all">All types</option>{sortOptionsAlphabetically([{ value: "credit", label: "Income & refunds" }, { value: "debit", label: "Expenses" }, { value: "transfer", label: "Transfers" }], (option) => option.label).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></TransactionFilterField>
+              <TransactionFilterField label="Category"><select aria-label="Filter transaction category" value={categoryFilter} onChange={(event) => { setSelectedTransactionIds([]); setCategoryFilter(event.target.value); setTransactionPage(1); }} className="w-full cursor-pointer appearance-none border-0 bg-transparent p-0 pr-5 text-sm font-medium text-slate-800 outline-none focus:ring-0"><option value="all">All categories</option>{transactionCategories.map((item) => <option key={item} value={item}>{categoryOptionLabel(item)}</option>)}</select></TransactionFilterField>
+              <TransactionFilterField label="From"><input aria-label="Filter transactions from date" type="date" value={dateFrom} max={dateTo || undefined} onChange={(event) => { setSelectedTransactionIds([]); setDateFrom(event.target.value); setTransactionPage(1); }} className="w-full min-w-0 border-0 bg-transparent p-0 text-sm font-medium text-slate-800 outline-none focus:ring-0" /></TransactionFilterField>
+              <TransactionFilterField label="To"><input aria-label="Filter transactions through date" type="date" value={dateTo} min={dateFrom || undefined} onChange={(event) => { setSelectedTransactionIds([]); setDateTo(event.target.value); setTransactionPage(1); }} className="w-full min-w-0 border-0 bg-transparent p-0 text-sm font-medium text-slate-800 outline-none focus:ring-0" /></TransactionFilterField>
             </div>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3"><p className="text-xs text-slate-500">{activeFilterCount ? `${activeFilterCount} filters applied · ${rows.length} matching ${rows.length === 1 ? "transaction" : "transactions"}` : "Choose a type, category, or date range."}</p>{activeFilterCount > 0 && <button type="button" onClick={() => { setDateFrom(""); setDateTo(""); setTypeFilter("all"); setCategoryFilter("all"); setTransactionPage(1); }} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">Clear filters</button>}</div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3"><p className="text-xs text-slate-500">{activeFilterCount ? `${activeFilterCount} filters applied · ${rows.length} matching ${rows.length === 1 ? "transaction" : "transactions"}` : "Choose a type, category, or date range."}</p>{activeFilterCount > 0 && <button type="button" onClick={() => { setSelectedTransactionIds([]); setDateFrom(""); setDateTo(""); setTypeFilter("all"); setCategoryFilter("all"); setTransactionPage(1); }} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">Clear filters</button>}</div>
           </div>}
         </div>
         {invalidDateRange && <p role="alert" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">The start date must be on or before the end date.</p>}
+        {visibleTransactions.length > 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input type="checkbox" checked={allVisibleTransactionsSelected} onChange={toggleVisibleTransactionSelection} className="h-4 w-4 rounded border-slate-300 accent-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600" />
+            Select all on this page
+          </label>
+          <div className="flex items-center gap-2">
+            <span aria-live="polite" className="text-xs text-slate-600">{selectedTransactionIds.length} selected</span>
+            {selectedTransactionIds.length > 0 && <>
+              <button type="button" onClick={() => setSelectedTransactionIds([])} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">Clear</button>
+              <button type="button" onClick={() => {
+                const count = selectedTransactionIds.length;
+                onRequestDelete({
+                  recordLabel: `${count} transactions`,
+                  title: `Delete ${count} selected transactions?`,
+                  confirmLabel: `Delete ${count}`,
+                  description: "These transactions will be permanently removed. Any linked transfer account balance changes will be reversed.",
+                  onConfirm: async () => {
+                    await onDeleteMany(selectedTransactionIds);
+                    setSelectedTransactionIds([]);
+                  },
+                });
+              }} className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500">Delete selected</button>
+            </>}
+          </div>
+        </div>}
         <div className="mt-4 divide-y divide-slate-100">
           {visibleTransactions.map((item) => <div key={item.id} className="group -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-slate-50">
             <div className="flex min-w-0 items-center gap-3">
+              <input type="checkbox" aria-label={`Select ${item.description || item.category} transaction from ${item.date}`} checked={selectedTransactionIds.includes(item.id)} onChange={() => toggleTransactionSelection(item.id)} className="h-4 w-4 shrink-0 rounded border-slate-300 accent-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600" />
               <TransactionCategoryIcon category={item.category} />
               <div className="min-w-0">
                 <p className="truncate font-semibold">{item.description || item.category}</p>
@@ -1795,7 +1836,7 @@ function TransactionsSection({ finance, currency, chartMonth, householdId, uid, 
           </div>)}
           {!rows.length && <p className="py-4 text-sm text-slate-500">{normalizedFilter || dateFrom || dateTo || typeFilter !== "all" || categoryFilter !== "all" ? "No transactions match your search or filters." : "No transactions yet."}</p>}
         </div>
-        <PaginationControls page={safeTransactionPage} pageCount={transactionPageCount} total={rows.length} pageSize={TRANSACTION_PAGE_SIZE} label="Transactions" onPageChange={setTransactionPage} />
+        <PaginationControls page={safeTransactionPage} pageCount={transactionPageCount} total={rows.length} pageSize={TRANSACTION_PAGE_SIZE} label="Transactions" onPageChange={(page) => { setSelectedTransactionIds([]); setTransactionPage(page); }} />
       </section>
     </div>
     {showTransferDialog && <div className="motion-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelTransferDialog(); }}>
