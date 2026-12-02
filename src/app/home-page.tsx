@@ -39,6 +39,7 @@ import {
   getAccountSnapshots,
   isOrdinaryExpenseTransaction,
   markRecurringPaymentPaid,
+  recurringPaymentAmount,
   undoRecurringPaymentPaid,
   isCalendarDate,
   isMonthKey,
@@ -51,6 +52,7 @@ import {
   saveGoal,
   saveManualValue,
   saveRecurringPayment,
+  updateRecurringPaymentAmount,
   saveTransaction,
   SAVINGS_CATEGORY,
   TRANSACTION_CATEGORIES,
@@ -693,7 +695,7 @@ export default function Home() {
                   undefined,
                   undefined,
                   true,
-                )} onMarkPaymentPaid={(id, dueDate) => runAction(() => markRecurringPaymentPaid(db, householdId!, uid!, id, dueDate), "Bill marked paid and added to transactions.", undefined, undefined, true)} onUnmarkPaymentPaid={(id, dueDate) => runAction(() => undoRecurringPaymentPaid(db, householdId!, id, dueDate), "Bill marked unpaid and its expense transaction removed.", undefined, undefined, true)} onDeletePayment={(id) => runAction(() => deleteRecurringPayment(db, householdId!, id), "Payment removed.", undefined, undefined, true)} />}
+                )} onUpdatePaymentAmount={(id, amountMinor, effectiveMonth) => runAction(() => updateRecurringPaymentAmount(db, householdId!, id, amountMinor, effectiveMonth), "Bill amount updated for the selected month onward.", undefined, undefined, true)} onMarkPaymentPaid={(id, dueDate) => runAction(() => markRecurringPaymentPaid(db, householdId!, uid!, id, dueDate), "Bill marked paid and added to transactions.", undefined, undefined, true)} onUnmarkPaymentPaid={(id, dueDate) => runAction(() => undoRecurringPaymentPaid(db, householdId!, id, dueDate), "Bill marked unpaid and its expense transaction removed.", undefined, undefined, true)} onDeletePayment={(id) => runAction(() => deleteRecurringPayment(db, householdId!, id), "Payment removed.", undefined, undefined, true)} />}
                 {section === "Transactions" && <TransactionsSection key={householdId} finance={finance} currency={currency} chartMonth={month || todayMonth} householdId={householdId!} uid={uid ?? ""} memberNames={memberNames} filter={transactionFilter} setFilter={setTransactionFilter} typeFilter={transactionTypeFilter} setTypeFilter={setTransactionTypeFilter} onSave={(input, existing) => runAction(() => saveTransaction(db, householdId!, uid!, input, existing), "Transaction saved.", undefined, existing ? undefined : input.type === "credit" ? "income" : input.type === "transfer" ? "transfer" : undefined, true)} onDelete={(id) => runAction(() => deleteTransaction(db, householdId!, id), "Transaction deleted.", undefined, undefined, true)} onDeleteMany={(ids) => runAction(() => deleteTransactions(db, householdId!, ids), `${ids.length} transactions deleted.`, undefined, undefined, true)} onRequestDelete={requestDelete} onImportComplete={refresh} editing={editingTransaction} setEditing={setEditingTransaction} />}
                 {section === "Budgets & Goals" && <div className="grid items-start gap-6 xl:grid-cols-2">
                   <BudgetsSection finance={finance} currency={currency} month={month} setMonth={setMonth} onSave={(input, existing) => runAction(() => saveBudget(db, householdId!, uid!, input, existing), "Budget saved.", undefined, existing ? undefined : "budget", true)} onCopyPrevious={(sourceMonth, targetMonth) => runAction(() => copyPreviousMonthBudgets(db, householdId!, uid!, sourceMonth, targetMonth, finance.budgets), "Previous month’s budgets copied into the selected month.", undefined, undefined, true)} onDelete={(id) => runAction(() => deleteRecord(db, householdId!, "budgets", id), "Budget deleted.", undefined, undefined, true)} onRequestDelete={requestDelete} editing={editingBudget} setEditing={setEditingBudget} />
@@ -1261,8 +1263,8 @@ function MonthlyMetricDetailsDialog({ title, value, month, currency, transaction
   </div>, document.body);
 }
 
-function Dashboard({ finance, month, todayMonth, snapshotHistory, memberNames, setMonth, currency, profileName, onOpen, onRequestDelete, onAddPayment, onMarkPaymentPaid, onUnmarkPaymentPaid, onDeletePayment }: {
-  finance: HouseholdFinanceData; month: string; todayMonth: string; snapshotHistory: Record<string, AccountSnapshot[]>; memberNames: Map<string, string>; setMonth: (month: string) => void; currency: string; profileName: string; onOpen: (section: Section) => void; onRequestDelete: (request: DeleteRequest) => void; onAddPayment: (input: Pick<RecurringPayment, "name" | "amountMinor" | "dueDay" | "frequency" | "monthKey" | "startDate" | "category">) => Promise<void>; onMarkPaymentPaid: (id: string, dueDate: string) => Promise<void>; onUnmarkPaymentPaid: (id: string, dueDate: string) => Promise<void>; onDeletePayment: (id: string) => Promise<void>;
+function Dashboard({ finance, month, todayMonth, snapshotHistory, memberNames, setMonth, currency, profileName, onOpen, onRequestDelete, onAddPayment, onUpdatePaymentAmount, onMarkPaymentPaid, onUnmarkPaymentPaid, onDeletePayment }: {
+  finance: HouseholdFinanceData; month: string; todayMonth: string; snapshotHistory: Record<string, AccountSnapshot[]>; memberNames: Map<string, string>; setMonth: (month: string) => void; currency: string; profileName: string; onOpen: (section: Section) => void; onRequestDelete: (request: DeleteRequest) => void; onAddPayment: (input: Pick<RecurringPayment, "name" | "amountMinor" | "dueDay" | "frequency" | "monthKey" | "startDate" | "category">) => Promise<void>; onUpdatePaymentAmount: (id: string, amountMinor: number, effectiveMonth: string) => Promise<void>; onMarkPaymentPaid: (id: string, dueDate: string) => Promise<void>; onUnmarkPaymentPaid: (id: string, dueDate: string) => Promise<void>; onDeletePayment: (id: string) => Promise<void>;
 }) {
   const selectedMonth = month || "1970-01";
   const financialSummary = calculateFinanceSummary(finance, selectedMonth);
@@ -1275,6 +1277,8 @@ function Dashboard({ finance, month, todayMonth, snapshotHistory, memberNames, s
   const [paymentError, setPaymentError] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
   const [markingPayment, setMarkingPayment] = useState<string | null>(null);
+  const [amountChange, setAmountChange] = useState<{ payment: RecurringPayment; amount: string; effectiveMonth: string; error: string }>();
+  const [savingAmountChange, setSavingAmountChange] = useState(false);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [showNetWorthDetails, setShowNetWorthDetails] = useState(false);
   const [netWorthOrigin, setNetWorthOrigin] = useState<DOMRect | null>(null);
@@ -1359,7 +1363,18 @@ function Dashboard({ finance, month, todayMonth, snapshotHistory, memberNames, s
         if (time >= monthStartTime) dates.push(new Date(time).toISOString().slice(0, 10));
       }
     }
-    return dates.map((dueDate) => ({ ...payment, dueDate, occurrenceId: `${payment.id}-${dueDate}`, paid: payment.paidDates?.includes(dueDate) ?? false }));
+    return dates.map((dueDate) => {
+      const paid = payment.paidDates?.includes(dueDate) ?? false;
+      return {
+        ...payment,
+        amountMinor: paid
+          ? payment.paidAmounts?.[dueDate] ?? recurringPaymentAmount(payment, dueDate)
+          : recurringPaymentAmount(payment, dueDate),
+        dueDate,
+        occurrenceId: `${payment.id}-${dueDate}`,
+        paid,
+      };
+    });
   })
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name));
 
@@ -1403,6 +1418,25 @@ function Dashboard({ finance, month, todayMonth, snapshotHistory, memberNames, s
     }
   }
 
+  async function submitAmountChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!amountChange || savingAmountChange) return;
+    setSavingAmountChange(true);
+    setAmountChange({ ...amountChange, error: "" });
+    try {
+      await onUpdatePaymentAmount(
+        amountChange.payment.id,
+        parseMoneyToMinorUnits(amountChange.amount, currency),
+        amountChange.effectiveMonth,
+      );
+      setAmountChange(undefined);
+    } catch (cause) {
+      setAmountChange({ ...amountChange, error: cause instanceof Error ? cause.message : "Could not update the bill amount." });
+    } finally {
+      setSavingAmountChange(false);
+    }
+  }
+
   return <div className="space-y-6">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="text-2xl font-bold tracking-tight">{greeting ? `${greeting}, ${firstName}` : firstName}</h1><p className="mt-1 text-sm text-slate-500">Overview · Household finances for {new Date(year, monthNumber - 1, 1).toLocaleString(undefined, { month: "long", year: "numeric" })} · {currency}</p></div>
@@ -1440,8 +1474,27 @@ function Dashboard({ finance, month, todayMonth, snapshotHistory, memberNames, s
       <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><DashboardSectionIcon name="bills" /><div><h2 className="font-bold">Upcoming Bills</h2><p className="mt-1 text-sm text-slate-500">Scheduled for {new Date(year, monthNumber - 1, 1).toLocaleString(undefined, { month: "long", year: "numeric" })}. Mark paid to record an expense.</p></div></div><PlusActionButton label={showPaymentForm ? "Close bill form" : "Add bill"} expanded={showPaymentForm} onClick={() => { if (!showPaymentForm && !paymentStartDate) setPaymentStartDate(`${selectedMonth}-01`); setShowPaymentForm((visible) => !visible); setPaymentError(""); }} /></div>
       {paymentError && !showPaymentForm && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{paymentError}</p>}
       {showPaymentForm && <form onSubmit={submitPayment} className="motion-panel-in mt-4 grid gap-2 border-b border-slate-100 pb-5 sm:grid-cols-2 xl:grid-cols-6"><input autoFocus required disabled={savingPayment} maxLength={80} value={paymentName} onChange={(event) => setPaymentName(event.target.value)} placeholder="Bill or payment name" aria-label="Bill or payment name" className={inputClass} /><input required disabled={savingPayment} inputMode="decimal" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} placeholder={`Amount (${currency})`} aria-label="Payment amount" className={inputClass} /><select disabled={savingPayment} value={paymentFrequency} onChange={(event) => setPaymentFrequency(event.target.value as typeof paymentFrequency)} aria-label="Payment frequency" className={inputClass}>{sortOptionsAlphabetically([{ value: "biweekly", label: "Every 2 weeks" }, { value: "every6months", label: "Every 6 months" }, { value: "monthly", label: "Monthly" }, { value: "once", label: "One time" }], (option) => option.label).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><input required disabled={savingPayment} type="date" value={paymentStartDate} onChange={(event) => setPaymentStartDate(event.target.value)} aria-label="First due date" className={inputClass} /><select required disabled={savingPayment} value={paymentCategory} onChange={(event) => setPaymentCategory(event.target.value)} aria-label="Expense category" className={inputClass}>{sortOptionsAlphabetically(BUDGET_CATEGORIES, categoryOptionLabel).map((category) => <option key={category} value={category}>{categoryOptionLabel(category)}</option>)}</select><button disabled={savingPayment} className={buttonClass}>{savingPayment ? "Adding…" : "Save bill"}</button>{paymentError && <p role="alert" className="text-sm text-red-700 sm:col-span-2 xl:col-span-6">{paymentError}</p>}</form>}
-      {paymentDates.length ? <ul className="mt-4 divide-y divide-slate-100">{paymentDates.map((payment) => <li key={payment.occurrenceId} className="flex flex-wrap items-center justify-between gap-3 py-3 transition-colors duration-300"><div className="flex min-w-0 items-center gap-3"><button type="button" aria-label={`${payment.paid ? "Undo paid status" : "Mark paid"}: ${payment.name} due ${formatDate(payment.dueDate)}`} aria-pressed={payment.paid} disabled={markingPayment !== null} onClick={() => payment.paid ? onRequestDelete({ recordLabel: payment.name, title: `Undo ${payment.name} payment?`, confirmLabel: "Undo payment", description: "This removes the expense transaction created for this bill occurrence and marks the bill unpaid.", onConfirm: () => onUnmarkPaymentPaid(payment.id, payment.dueDate) }) : void markPaymentPaid(payment.id, payment.dueDate)} className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-wait disabled:opacity-60 ${payment.paid ? "border-emerald-600 bg-emerald-600 text-white hover:border-rose-500 hover:bg-rose-50 hover:text-rose-700" : "border-slate-300 text-transparent hover:border-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"}`}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 transition-transform duration-200 ${payment.paid ? "scale-100" : "scale-75"}`}><path d="m4 10 4 4 8-8" /></svg></button><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{payment.name}</p><p className="mt-1 flex min-w-0 items-center gap-1.5 truncate text-xs text-slate-500">Due {formatDate(payment.dueDate)} · {payment.frequency === "biweekly" ? "Every 2 weeks" : payment.frequency === "every6months" ? "Every 6 months" : payment.frequency === "once" ? "One time" : "Monthly"} · <TransactionCategoryIcon category={payment.category ?? "Groceries"} /> {categoryOptionLabel(payment.category ?? "Groceries")}</p></div></div><div className="flex items-center gap-3"><span className="text-sm font-semibold text-slate-800">{formatMoney(payment.amountMinor, currency)}</span><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${payment.paid ? "bg-emerald-50 text-emerald-800" : "bg-sky-50 text-sky-800"}`}>{payment.paid ? "Paid · added to transactions" : "Scheduled"}</span><EntityActions label={payment.name} onDelete={() => onRequestDelete({ recordLabel: payment.name, description: "This will remove the payment from your household calendar.", onConfirm: () => onDeletePayment(payment.id) })} deleteLabel="Remove" /></div></li>)}</ul> : <p className="mt-4 rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No bills scheduled for this month. Add a bill to keep it on the household calendar.</p>}
+      {paymentDates.length ? <ul className="mt-4 divide-y divide-slate-100">{paymentDates.map((payment) => <li key={payment.occurrenceId} className="flex flex-wrap items-center justify-between gap-3 py-3 transition-colors duration-300"><div className="flex min-w-0 items-center gap-3"><button type="button" aria-label={`${payment.paid ? "Undo paid status" : "Mark paid"}: ${payment.name} due ${formatDate(payment.dueDate)}`} aria-pressed={payment.paid} disabled={markingPayment !== null} onClick={() => payment.paid ? onRequestDelete({ recordLabel: payment.name, title: `Undo ${payment.name} payment?`, confirmLabel: "Undo payment", description: "This removes the expense transaction created for this bill occurrence and marks the bill unpaid.", onConfirm: () => onUnmarkPaymentPaid(payment.id, payment.dueDate) }) : void markPaymentPaid(payment.id, payment.dueDate)} className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-wait disabled:opacity-60 ${payment.paid ? "border-emerald-600 bg-emerald-600 text-white hover:border-rose-500 hover:bg-rose-50 hover:text-rose-700" : "border-slate-300 text-transparent hover:border-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"}`}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 transition-transform duration-200 ${payment.paid ? "scale-100" : "scale-75"}`}><path d="m4 10 4 4 8-8" /></svg></button><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{payment.name}</p><p className="mt-1 flex min-w-0 items-center gap-1.5 truncate text-xs text-slate-500">Due {formatDate(payment.dueDate)} · {payment.frequency === "biweekly" ? "Every 2 weeks" : payment.frequency === "every6months" ? "Every 6 months" : payment.frequency === "once" ? "One time" : "Monthly"} · <TransactionCategoryIcon category={payment.category ?? "Groceries"} /> {categoryOptionLabel(payment.category ?? "Groceries")}</p></div></div><div className="flex items-center gap-3"><span className="text-sm font-semibold text-slate-800">{formatMoney(payment.amountMinor, currency)}</span><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${payment.paid ? "bg-emerald-50 text-emerald-800" : "bg-sky-50 text-sky-800"}`}>{payment.paid ? "Paid · added to transactions" : "Scheduled"}</span><EntityActions label={payment.name} onEdit={() => { const bill = finance.recurringPayments.find((item) => item.id === payment.id); if (!bill) { setPaymentError("This bill no longer exists. Refresh and try again."); return; } const effectiveMonth = selectedMonth < currentMonthKey() ? currentMonthKey() : selectedMonth; setAmountChange({ payment: bill, amount: moneyInputValue(recurringPaymentAmount(bill, `${effectiveMonth}-01`), currency), effectiveMonth, error: "" }); }} editLabel="Update amount" onDelete={() => onRequestDelete({ recordLabel: payment.name, description: "This will remove the payment from your household calendar.", onConfirm: () => onDeletePayment(payment.id) })} deleteLabel="Remove" /></div></li>)}</ul> : <p className="mt-4 rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No bills scheduled for this month. Add a bill to keep it on the household calendar.</p>}
     </section>
+    {amountChange && <div className="motion-dialog-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !savingAmountChange) setAmountChange(undefined); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="bill-amount-title" className="motion-dialog-in w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+        <h2 id="bill-amount-title" className="text-lg font-bold text-slate-900">Update {amountChange.payment.name}</h2>
+        <p className="mt-2 text-sm leading-6 text-slate-600">The new amount applies to scheduled bills from the selected month onward. Previously recorded transactions won’t change.</p>
+        <form onSubmit={(event) => void submitAmountChange(event)} className="mt-5 space-y-4">
+          <label className="block text-sm font-medium text-slate-700">New amount ({currency})
+            <input autoFocus required disabled={savingAmountChange} inputMode="decimal" value={amountChange.amount} onChange={(event) => setAmountChange({ ...amountChange, amount: event.target.value })} className={`${inputClass} mt-1`} />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Effective from
+            <input required disabled={savingAmountChange} type="month" min={currentMonthKey()} value={amountChange.effectiveMonth} onChange={(event) => setAmountChange({ ...amountChange, effectiveMonth: event.target.value })} className={`${inputClass} mt-1`} />
+          </label>
+          {amountChange.error && <p role="alert" className="text-sm text-red-700">{amountChange.error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={savingAmountChange} onClick={() => setAmountChange(undefined)} className={secondaryButtonClass}>Cancel</button>
+            <button type="submit" disabled={savingAmountChange} className={buttonClass}>{savingAmountChange ? "Saving…" : "Save new amount"}</button>
+          </div>
+        </form>
+      </section>
+    </div>}
 
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><DashboardSectionIcon name="transactions" /><div><h2 className="font-bold">Recent Transactions</h2><p className="mt-1 text-sm text-slate-500">Latest household records, newest first.</p></div></div><button type="button" onClick={() => onOpen("Transactions")} className="text-sm font-semibold text-teal-800 hover:text-teal-600">View all transactions →</button></div>
@@ -2019,7 +2072,10 @@ function TransactionImportFlow({ householdId, currency, transactions, onImported
 
   const readyRows = rows.filter(rowReady);
   const selectedRows = rows.filter((row) => row.included && rowReady(row));
-  const selectedTotal = selectedRows.reduce((sum, row) => sum + row.amountMinor, 0);
+  const selectedExpenses = selectedRows.filter((row) => row.type === "debit").reduce((sum, row) => sum + row.amountMinor, 0);
+  const selectedRefunds = selectedRows.filter((row) => row.type === "refund").reduce((sum, row) => sum + row.amountMinor, 0);
+  const selectedIncome = selectedRows.filter((row) => row.type === "income").reduce((sum, row) => sum + row.amountMinor, 0);
+  const netSpendingImpact = selectedExpenses - selectedRefunds;
   const canMap = Boolean(mapping.date && mapping.description && (mapping.amount || mapping.debit || mapping.credit));
 
   async function commitImport() {
@@ -2152,7 +2208,7 @@ function TransactionImportFlow({ householdId, currency, transactions, onImported
                     </label>
                     <label className="text-xs font-medium text-slate-600">Type
                       <select aria-label={`Type row ${row.sourceRow}`} value={row.type} onChange={(event) => updateRow(row.sourceRow, { type: event.target.value as ImportTransactionType, included: true }, clearTypeWarnings)} className={`${inputClass} mt-1`}>
-                        {sortOptionsAlphabetically([{ value: "debit", label: "Expense" }, { value: "income", label: "Income" }, { value: "refund", label: "Refund" }, { value: "payment", label: "Payment (skip)" }], (option) => option.label).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        {sortOptionsAlphabetically([{ value: "debit", label: "Expense" }, { value: "income", label: "Income" }, { value: "refund", label: "Refund (reduces spending)" }, { value: "payment", label: "Payment (skip)" }], (option) => option.label).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                       </select>
                     </label>
                     <label className="text-xs font-medium text-slate-600"><span className="inline-flex items-center gap-1.5"><TransactionCategoryIcon category={row.category} />Category</span>
@@ -2171,7 +2227,13 @@ function TransactionImportFlow({ householdId, currency, transactions, onImported
             })}
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-            <p className="text-sm text-slate-700">{selectedRows.length} selected · {formatMoney(selectedTotal, currency)} total</p>
+            <div aria-live="polite" className="grid flex-1 gap-x-5 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
+              <p className="font-medium text-slate-700">{selectedRows.length} selected</p>
+              <p className="text-slate-600">Expenses: {formatMoney(selectedExpenses, currency)}</p>
+              <p className="text-slate-600">Refunds: −{formatMoney(selectedRefunds, currency)}</p>
+              <p className="text-slate-600">Income: +{formatMoney(selectedIncome, currency)}</p>
+              <p className="font-semibold text-slate-800 sm:col-span-2 xl:col-span-4">Net spending impact: {formatMoney(netSpendingImpact, currency)}</p>
+            </div>
             <button type="button" disabled={!selectedRows.length || committing} onClick={() => void commitImport()} className={buttonClass}>{committing ? "Importing…" : `Import ${selectedRows.length} selected`}</button>
           </div>
         </>}

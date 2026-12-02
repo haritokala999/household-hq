@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 const baseClass = "rounded-md px-2 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2";
 
-export function EntityActions({ onEdit, onDelete, deleteLabel = "Delete", label = "record", extra }: {
+export function EntityActions({ onEdit, onDelete, editLabel = "Edit", deleteLabel = "Delete", label = "record", extra }: {
   onEdit?: () => void;
   onDelete: () => void;
+  editLabel?: string;
   deleteLabel?: string;
   label?: string;
   extra?: ReactNode;
@@ -55,7 +56,7 @@ export function EntityActions({ onEdit, onDelete, deleteLabel = "Delete", label 
     {extra}
     <button ref={triggerRef} type="button" aria-label={`Actions for ${label}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((visible) => !visible)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-xl leading-none text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600" title="Actions">⋯</button>
     {open && <div ref={menuRef} role="menu" aria-label={`Actions for ${label}`} className="motion-pop-in absolute right-0 top-full z-30 mt-1 min-w-36 rounded-xl border border-slate-200 bg-white p-1.5 text-left shadow-xl">
-      {onEdit && <button type="button" role="menuitem" onClick={() => choose(onEdit)} className={`${baseClass} block w-full px-3 py-2 text-left text-teal-800 hover:bg-teal-50 focus-visible:bg-teal-50 focus-visible:ring-teal-600`}>Edit</button>}
+      {onEdit && <button type="button" role="menuitem" onClick={() => choose(onEdit)} className={`${baseClass} block w-full px-3 py-2 text-left text-teal-800 hover:bg-teal-50 focus-visible:bg-teal-50 focus-visible:ring-teal-600`}>{editLabel}</button>}
       <button type="button" role="menuitem" onClick={() => choose(onDelete)} className={`${baseClass} block w-full px-3 py-2 text-left text-red-700 hover:bg-red-50 focus-visible:bg-red-50 focus-visible:ring-red-500`}>{deleteLabel}</button>
     </div>}
   </div>;

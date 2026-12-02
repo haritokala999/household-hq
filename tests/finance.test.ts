@@ -11,6 +11,7 @@ import {
   moneyInputValue,
   parseMoneyToMinorUnits,
   previousMonthKey,
+  recurringPaymentAmount,
   TRANSACTION_CATEGORIES,
 } from "../src/lib/finance";
 import { DEFAULT_CATEGORIES, type FinancialTransaction } from "../src/lib/types";
@@ -155,6 +156,19 @@ test("previous month handles year boundaries", () => {
   assert.equal(previousMonthKey("2026-01"), "2025-12");
   assert.equal(previousMonthKey("2026-10"), "2026-09");
   assert.throws(() => previousMonthKey("2026-13"));
+});
+
+test("recurring bill amount changes apply from their effective month without changing earlier amounts", () => {
+  const payment = {
+    amountMinor: 120000,
+    amountChanges: [
+      { effectiveMonth: "2027-03", amountMinor: 135000 },
+      { effectiveMonth: "2027-06", amountMinor: 150000 },
+    ],
+  };
+  assert.equal(recurringPaymentAmount(payment, "2027-02-01"), 120000);
+  assert.equal(recurringPaymentAmount(payment, "2027-03-15"), 135000);
+  assert.equal(recurringPaymentAmount(payment, "2027-06-30"), 150000);
 });
 
 test("month and calendar dates are strictly validated", () => {

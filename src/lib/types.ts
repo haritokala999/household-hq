@@ -115,6 +115,8 @@ export type RecurringPayment = {
   id: string;
   name: string;
   amountMinor: number;
+  amountChanges?: { effectiveMonth: string; amountMinor: number }[];
+  paidAmounts?: Record<string, number>;
   dueDay: number;
   frequency?: "monthly" | "biweekly" | "every6months" | "once";
   monthKey?: string;

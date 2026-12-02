@@ -121,6 +121,58 @@ export async function saveRecurringPayment(database: Firestore, householdId: str
   return reference.id;
 }
 
+export function recurringPaymentAmount(payment: Pick<RecurringPayment, "amountMinor" | "amountChanges">, dueDate: string) {
+  if (!isCalendarDate(dueDate)) throw new Error("The bill due date is invalid.");
+  const dueMonth = dueDate.slice(0, 7);
+  let amountMinor = payment.amountMinor;
+  const changes = payment.amountChanges ?? [];
+  if (!Array.isArray(changes)) throw new Error("This bill has invalid scheduled amount changes.");
+  let latestEffectiveMonth = "";
+  for (const change of changes) {
+    if (!isMonthKey(change.effectiveMonth) || !Number.isSafeInteger(change.amountMinor) || change.amountMinor < 1) {
+      throw new Error("This bill has an invalid scheduled amount change.");
+    }
+    if (change.effectiveMonth <= dueMonth && change.effectiveMonth >= latestEffectiveMonth) {
+      latestEffectiveMonth = change.effectiveMonth;
+      amountMinor = change.amountMinor;
+    }
+  }
+  return amountMinor;
+}
+
+export async function updateRecurringPaymentAmount(
+  database: Firestore,
+  householdId: string,
+  paymentId: string,
+  amountMinor: number,
+  effectiveMonth: string,
+) {
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) throw new Error("Payment amount must be greater than zero.");
+  if (!isMonthKey(effectiveMonth) || effectiveMonth < currentMonthKey()) {
+    throw new Error("Choose the current month or a future month for the new amount.");
+  }
+  const reference = doc(database, ...path(householdId, "recurringPayments"), paymentId);
+  await runTransaction(database, async (databaseTransaction) => {
+    const snapshot = await databaseTransaction.get(reference);
+    if (!snapshot.exists()) throw new Error("This bill no longer exists.");
+    const payment = snapshot.data() as RecurringPayment;
+    const changes = payment.amountChanges ?? [];
+    if (!Array.isArray(changes)) throw new Error("This bill has invalid scheduled amount changes.");
+    if (changes.some((change) => !isMonthKey(change.effectiveMonth) || !Number.isSafeInteger(change.amountMinor) || change.amountMinor < 1)) {
+      throw new Error("This bill has an invalid scheduled amount change.");
+    }
+    const updatedChanges = [
+      ...changes.filter((change) => change.effectiveMonth !== effectiveMonth),
+      { effectiveMonth, amountMinor },
+    ].sort((a, b) => a.effectiveMonth.localeCompare(b.effectiveMonth));
+    if (updatedChanges.length > 100) throw new Error("This bill has too many scheduled amount changes.");
+    databaseTransaction.update(reference, {
+      amountChanges: updatedChanges,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 /** Marks one scheduled occurrence paid and records its expense atomically. */
 export async function markRecurringPaymentPaid(
   database: Firestore,
@@ -144,9 +196,11 @@ export async function markRecurringPaymentPaid(
     if (expenseSnapshot.exists()) throw new Error("An expense already exists for this bill date; it was not duplicated.");
     const category = payment.category ?? "Groceries";
     if (!(BUDGET_CATEGORIES as readonly string[]).includes(category)) throw new Error("This bill has an unsupported expense category.");
+    const amountMinor = recurringPaymentAmount(payment, dueDate);
 
     databaseTransaction.update(paymentReference, {
       paidDates: arrayUnion(dueDate),
+      paidAmounts: { ...payment.paidAmounts, [dueDate]: amountMinor },
       updatedAt: serverTimestamp(),
     });
     databaseTransaction.set(transactionReference, {
@@ -155,7 +209,7 @@ export async function markRecurringPaymentPaid(
       transferDestination: null,
       category,
       description: payment.name,
-      amountMinor: payment.amountMinor,
+      amountMinor,
       date: dueDate,
       accountId: null,
       sourceAccountId: null,
@@ -192,12 +246,13 @@ export async function undoRecurringPaymentPaid(
     if (expenseSnapshot.exists()) {
       const expense = expenseSnapshot.data() as FinancialTransaction;
       const expectedCategory = payment.category ?? "Groceries";
+      const expectedAmount = payment.paidAmounts?.[dueDate] ?? recurringPaymentAmount(payment, dueDate);
       const isGeneratedBillExpense = expense.type === "debit"
         && expense.purpose === "ordinary"
         && expense.transferDestination === null
         && expense.category === expectedCategory
         && expense.description === payment.name
-        && expense.amountMinor === payment.amountMinor
+        && expense.amountMinor === expectedAmount
         && expense.date === dueDate
         && expense.accountId === null
         && (expense.sourceAccountId ?? null) === null
@@ -208,8 +263,11 @@ export async function undoRecurringPaymentPaid(
       }
       databaseTransaction.delete(transactionReference);
     }
+    const paidAmounts = { ...payment.paidAmounts };
+    delete paidAmounts[dueDate];
     databaseTransaction.update(paymentReference, {
       paidDates: paidDates.filter((date) => date !== dueDate),
+      paidAmounts,
       updatedAt: serverTimestamp(),
     });
     return true;
@@ -532,10 +590,10 @@ export async function deleteTransactions(database: Firestore, householdId: strin
       if (transaction.type !== "transfer" || !transaction.ledgerApplied) continue;
       const sourceAccountId = transaction.sourceAccountId;
       const destinationAccountId = transaction.accountId;
-      if (!sourceAccountId || !destinationAccountId) {
-        throw new Error("A transfer is missing its linked accounts and cannot be deleted safely.");
+      if (!destinationAccountId) throw new Error("A transfer is missing its destination account and cannot be deleted safely.");
+      if (sourceAccountId) {
+        accountDeltas.set(sourceAccountId, (accountDeltas.get(sourceAccountId) ?? 0) + transaction.amountMinor);
       }
-      accountDeltas.set(sourceAccountId, (accountDeltas.get(sourceAccountId) ?? 0) + transaction.amountMinor);
       accountDeltas.set(destinationAccountId, (accountDeltas.get(destinationAccountId) ?? 0) - transaction.amountMinor);
     }
 

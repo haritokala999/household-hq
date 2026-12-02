@@ -22,7 +22,7 @@ import {
 } from "firebase/firestore";
 import { getHouseholdsForUser } from "../src/lib/household-memberships";
 import { acceptHouseholdInvitation, createHouseholdInvitation } from "../src/lib/invitations";
-import { copyPreviousMonthBudgets, deleteAccount, deleteTransaction, markRecurringPaymentPaid, saveRecurringPayment, saveTransaction } from "../src/lib/finance";
+import { copyPreviousMonthBudgets, currentMonthKey, deleteAccount, deleteTransaction, markRecurringPaymentPaid, saveRecurringPayment, saveTransaction, updateRecurringPaymentAmount } from "../src/lib/finance";
 import { DEFAULT_CATEGORIES, type FinancialTransaction, type MonthlyBudget } from "../src/lib/types";
 
 const projectId = "demo-household-hq";
@@ -403,6 +403,10 @@ test("recurring bill frequencies are authorized and marking an occurrence paid c
   assert.equal(expense.data()?.amountMinor, 7250);
   assert.equal(expense.data()?.date, "2026-10-02");
   await assertFails(updateDoc(doc(alice, "households", householdId, "recurringPayments", paymentId), { name: "Tampered bill" }));
+  await updateRecurringPaymentAmount(alice as unknown as Firestore, householdId, paymentId, 8000, currentMonthKey());
+  const updatedPayment = await assertSucceeds(getDoc(doc(alice, "households", householdId, "recurringPayments", paymentId)));
+  assert.deepEqual(updatedPayment.data()?.amountChanges, [{ effectiveMonth: currentMonthKey(), amountMinor: 8000 }]);
+  assert.deepEqual(updatedPayment.data()?.paidAmounts, { "2026-10-02": 7250 });
 });
 
 test("household activity is immutable and last-seen timestamps are private to each member", async () => {
